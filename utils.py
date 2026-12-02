@@ -1,7 +1,8 @@
 import sqlite3
 import math
+import os
 import pytz
-from datetime import datetime
+from datetime import datetime, timezone
 import streamlit as st
 import yfinance as yf
 import pandas as pd
@@ -115,7 +116,10 @@ def get_currency_symbol(symbol):
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_news(symbol):
     try:
-        newsapi = NewsApiClient(api_key="b1a58620ad2a4982b622550be2936e6b")
+        api_key = st.secrets.get("NEWSAPI_KEY", os.environ.get("NEWSAPI_KEY"))
+        if not api_key:
+            return [], "NEWSAPI_KEY not configured (set it in .streamlit/secrets.toml or as an env var)"
+        newsapi = NewsApiClient(api_key=api_key)
         news = newsapi.get_everything(q=f"{symbol} stock", language="en", sort_by="publishedAt", page_size=10)
         return news["articles"], None
     except Exception as e:
@@ -134,18 +138,43 @@ def fetch_google_news(symbol):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_reddit(symbol):
-    headers = {"User-Agent":"NexusDashboard/1.0"}; posts = []
-    for sub in ["wallstreetbets","stocks","investing"]:
-        try:
-            url = f"https://www.reddit.com/r/{sub}/search.json?q={symbol}&sort=new&limit=10&restrict_sr=1"
-            resp = requests.get(url, headers=headers, timeout=5)
-            if resp.status_code != 200: continue
-            for item in resp.json().get("data",{}).get("children",[]):
-                p = item.get("data",{})
-                posts.append({"title":p.get("title",""),"body":p.get("selftext",""),"score":p.get("score",0),
-                    "num_comments":p.get("num_comments",0),"created_utc":p.get("created_utc",None),"subreddit":sub})
-        except: continue
-    return posts, None
+    """
+    Backed by the StockTwits public API instead of Reddit's search.json endpoint.
+    Reddit's endpoint now reliably 403s from hosted/cloud IPs (Streamlit Cloud included),
+    regardless of User-Agent, so this swaps the data source while keeping the exact same
+    return shape: (posts, error) where each post has title/body/score/num_comments/
+    created_utc/subreddit — matching what compute_reddit_sentiment() and
+    save_reddit_to_db() already expect.
+    """
+    try:
+        url = f"https://api.stocktwits.com/api/2/streams/symbol/{symbol}.json"
+        resp = requests.get(url, headers={"User-Agent": "NexusDashboard/1.0"}, timeout=5)
+        if resp.status_code != 200:
+            return [], f"StockTwits returned status {resp.status_code}"
+
+        messages = resp.json().get("messages", [])
+        posts = []
+        for m in messages:
+            created_utc = None
+            created_at = m.get("created_at")
+            if created_at:
+                try:
+                    dt = datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                    created_utc = dt.timestamp()
+                except Exception:
+                    created_utc = None
+
+            posts.append({
+                "title": m.get("body", "") or "",
+                "body": "",
+                "score": (m.get("likes") or {}).get("total", 0),
+                "num_comments": 0,
+                "created_utc": created_utc,
+                "subreddit": "stocktwits",
+            })
+        return posts, None
+    except Exception as e:
+        return [], str(e)
 
 def compute_weighted_sentiment(articles):
     sentiments, weights, labels, article_data = [], [], [], []
@@ -180,7 +209,7 @@ def compute_reddit_sentiment(posts):
         weight = 1.0
         if p["created_utc"]:
             try:
-                pub = datetime.utcfromtimestamp(p["created_utc"])
+                pub = datetime.fromtimestamp(p["created_utc"], tz=timezone.utc).replace(tzinfo=None)
                 hours_old = max((now-pub).total_seconds()/3600, 0)
                 weight = max(0.5**(hours_old/24), 0.1)
             except: weight = 1.0
