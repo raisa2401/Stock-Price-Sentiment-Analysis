@@ -1,0 +1,13 @@
+beautifulsoup4==4.15.0
+matplotlib==3.11.2
+newsapi_python==0.2.7
+pandas==3.1.2
+plotly==6.3.0
+pytz==2021.3
+pytz==2025.2
+Requests==2.34.2
+streamlit==1.56.0
+streamlit_autorefresh==1.0.1
+vaderSentiment==3.3.2
+vaderSentiment==3.3.2
+yfinance==1.2.0
