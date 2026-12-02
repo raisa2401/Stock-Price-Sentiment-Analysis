@@ -1,4 +1,17 @@
-venv/
+# Secrets
+.streamlit/secrets.toml
+.env
+
+# Python
 __pycache__/
-*.db
 *.pyc
+venv/
+.venv/
+
+# Local databases and logs
+*.db
+*.sqlite3
+*.log
+
+# Editor
+.vscode/
