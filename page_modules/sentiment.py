@@ -47,13 +47,20 @@ def render(stock_symbols):
 
             with st.spinner("Fetching news..."):
                 articles, err = fetch_news(sym)
+                google_err = None
                 if not articles:
-                    articles, _ = fetch_google_news(sym)
+                    articles, google_err = fetch_google_news(sym)
 
             news_placeholder.empty()
 
             if not articles:
                 st.warning(f"No news found for {sym}.")
+                # Surface the real reason instead of swallowing it, so failures
+                # (missing NEWSAPI_KEY, rate limits, fetch errors) are visible.
+                if err:
+                    st.caption(f"NewsAPI: {err}")
+                if google_err:
+                    st.caption(f"Google News fallback: {google_err}")
             else:
                 news_avg, news_labels, article_data = compute_weighted_sentiment(articles)
                 save_news_to_db(sym, article_data)
@@ -99,12 +106,16 @@ def render(stock_symbols):
                 skeleton_lines(5)
 
             with st.spinner("Fetching Reddit..."):
-                posts, _ = fetch_reddit(sym)
+                posts, reddit_err = fetch_reddit(sym)
 
             reddit_placeholder.empty()
 
             if not posts:
                 st.warning(f"No Reddit posts found for {sym}.")
+                # Surface the real reason (StockTwits status code / exception) instead
+                # of a generic empty-state message.
+                if reddit_err:
+                    st.caption(f"StockTwits: {reddit_err}")
             else:
                 rd_avg, positive_count, negative_count, neutral_count, total = compute_reddit_sentiment(posts)
                 reddit_polarities = [_vader.polarity_scores(p["title"] + " " + p["body"])["compound"] for p in posts]
