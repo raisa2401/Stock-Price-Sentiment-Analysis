@@ -3,6 +3,7 @@ import math
 import os
 import pytz
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import streamlit as st
 import yfinance as yf
 import pandas as pd
@@ -176,23 +177,41 @@ def fetch_reddit(symbol):
     except Exception as e:
         return [], str(e)
 
+def _parse_published(pub_str):
+    """
+    Parse a published date into a timezone-aware UTC datetime, or None if it cannot be parsed.
+    Handles ISO 8601 (NewsAPI, e.g. 2026-12-13T10:00:00Z) and RFC 822 (Google News RSS,
+    e.g. Sun, 13 Dec 2026 10:00:00 GMT). A date with no timezone is treated as UTC.
+    """
+    if not pub_str:
+        return None
+    text = str(pub_str).strip()
+    iso_text = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        dt = datetime.fromisoformat(iso_text)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError):
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
 def compute_weighted_sentiment(articles):
     sentiments, weights, labels, article_data = [], [], [], []
-    seen = set(); now = datetime.now(IST)
+    seen = set(); now = datetime.now(timezone.utc)
     for article in articles:
         title = article.get("title","") if isinstance(article,dict) else article.title.text
         if not title or title in seen: continue
         seen.add(title)
         content = title+" "+str(article.get("description","") or "") if isinstance(article,dict) else title
         polarity = _vader.polarity_scores(content)["compound"]
-        pub_date_str = article.get("publishedAt") if isinstance(article,dict) else None
+        pub_date = _parse_published(article.get("publishedAt") if isinstance(article,dict) else None)
         weight = 1.0
-        if pub_date_str:
-            try:
-                pub_date = datetime.strptime(pub_date_str[:19],"%Y-%m-%dT%H:%M:%S")
-                hours_old = max((now-pub_date).total_seconds()/3600, 0)
-                weight = max(0.5**(hours_old/24), 0.1)
-            except: weight = 1.0
+        if pub_date:
+            hours_old = max((now-pub_date).total_seconds()/3600, 0)
+            weight = max(0.5**(hours_old/24), 0.1)
         sentiments.append(polarity); weights.append(weight)
         label = "Positive" if polarity>0.05 else ("Negative" if polarity<-0.05 else "Neutral")
         labels.append(label)
@@ -203,16 +222,17 @@ def compute_weighted_sentiment(articles):
 
 def compute_reddit_sentiment(posts):
     scores, positive, negative, neutral = [], 0, 0, 0
-    now = datetime.now(IST)
+    now = datetime.now(timezone.utc)
     for p in posts:
         text = p["title"]+" "+p["body"]; polarity = _vader.polarity_scores(text)["compound"]
         weight = 1.0
         if p["created_utc"]:
             try:
-                pub = datetime.fromtimestamp(p["created_utc"], tz=timezone.utc).replace(tzinfo=None)
+                pub = datetime.fromtimestamp(p["created_utc"], tz=timezone.utc)
                 hours_old = max((now-pub).total_seconds()/3600, 0)
                 weight = max(0.5**(hours_old/24), 0.1)
-            except: weight = 1.0
+            except (TypeError, ValueError, OverflowError, OSError):
+                weight = 1.0
         weight *= 1 + math.log1p(max(p["score"],0))/10
         if polarity > 0.05: positive += 1
         elif polarity < -0.05: negative += 1
