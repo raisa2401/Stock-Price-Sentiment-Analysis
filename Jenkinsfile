@@ -1,6 +1,10 @@
 pipeline {
     agent any
 
+    parameters {
+        booleanParam(name: 'ASK_APPROVAL', defaultValue: false, description: 'Pause for release approval')
+    }
+
     triggers {
         pollSCM('H/5 * * * *')
     }
@@ -15,6 +19,14 @@ pipeline {
         stage('Test') {
             steps {
                 bat '.venv\\Scripts\\python -m pytest --junitxml=test-results.xml'
+            }
+        }
+        stage('Approval') {
+            when {
+                expression { params.ASK_APPROVAL }
+            }
+            steps {
+                input message: 'Approve this release?'
             }
         }
     }
