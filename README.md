@@ -72,3 +72,4 @@ The tests cover sentiment scoring, duplicate and empty-title handling, and the r
 ## Disclaimer
 
 This is a student project. Its signals are not financial advice.
+
